@@ -46,7 +46,11 @@ Wichtig: Importiere erst NACH dem Hinzufügen zum Home-Bildschirm. Safari und di
 2. Gib einen Titel oder Künstler ein und tippe auf einen Treffer.
 3. Tippe auf einen Song, um reinzuhören, oder auf den Pfeil, um ihn zu speichern. Danach läuft er auch offline.
 
-Gesucht wird im Internet Archive (archive.org). Dort gibt es vor allem freie Musik und Live-Mitschnitte, kaum aktuelle Charts.
+Speichern lassen sich die Treffer unter „Zum Speichern“. Tippst du auf einen großen Künstler, hörst du etwa 30 Sekunden lange Hörproben von Apple. „Ganze Songs“ laufen bei Audius nur mit Internet.
+
+### Radio
+
+Tippe unter „Suche“ auf „Radio“ und wähle eine Musikrichtung, zum Beispiel Deutschrap. Mit dem Herz merkst du dir Lieblingssender. Radio braucht Internet.
 
 ### Bandcamp, SoundCloud und Künstler-Websites
 
@@ -63,7 +67,7 @@ Gesucht wird im Internet Archive (archive.org). Dort gibt es vor allem freie Mus
 ## App später ändern
 
 1. Ersetze die Datei im Repository („Add file“ > „Upload files“).
-2. Erhöhe in `sw.js` die Nummer bei `VERSION`, zum Beispiel von `1.3.0` auf `1.3.1`.
+2. Erhöhe in `sw.js` die Nummer bei `VERSION`, zum Beispiel von `1.4.0` auf `1.4.1`.
 3. Beim nächsten Öffnen erscheint in der App der Hinweis „Aktualisieren“.
 
 ## Wenn etwas nicht klappt

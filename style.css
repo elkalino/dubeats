@@ -141,7 +141,18 @@ input::-webkit-search-cancel-button { display: none; }
 input:focus { border-color: var(--accent); outline: none; }
 
 /* ----- Online-Suche ----- */
-.segments.two { grid-template-columns: 1fr 1fr; margin-bottom: 12px; }
+.segments.three { grid-template-columns: 1.3fr 1fr 1fr; margin-bottom: 12px; }
+.art { position: relative; flex: none; display: block; }
+.art .preview-icon { position: absolute; inset: 0; border-radius: 8px; background: rgb(11 9 9 / .45); color: #fff; }
+.art .preview-icon .i { width: 22px; height: 22px; }
+.row a.icon-btn { color: var(--muted); }
+.row .heart { margin-right: 0; color: var(--muted); }
+.row .heart .i { width: 23px; height: 23px; }
+.row .heart.on { color: var(--heart); }
+.chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 12px calc(var(--sr) * -1) 0 calc(var(--sl) * -1); padding: 0 var(--sr) 0 var(--sl); }
+.chips::-webkit-scrollbar { display: none; }
+.chips button { flex: none; min-height: 44px; padding: 0 17px; border-radius: 22px; background: var(--surface-2); font-weight: 600; font-size: .94rem; }
+.chips [aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 .online-list { margin-top: 10px; }
 .preview-icon { display: grid; place-items: center; color: var(--text); }
 .current .preview-icon { color: var(--accent); }

@@ -1,15 +1,16 @@
 // Dubeats – Oberfläche und Zusammenspiel aller Teile
 import * as db from './db.js';
 import * as lib from './library.js';
-import { coverOf, largeCoverUrl } from './covers.js';
+import { artworkDataUrl, coverOf, generatedCover, largeCoverUrl } from './covers.js';
 import { Player } from './player.js';
 import * as online from './online.js';
+import * as catalog from './catalog.js';
 import {
   $, esc, icon, logo, time, longTime, bytes, plural, songCount, openSheet, openMenu, dialog, toast,
   makeSortable, makeSlider, dragToClose, refreshLayers, closeTopSheet,
 } from './ui.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const view = $('#view');
 const isStandalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -37,10 +38,9 @@ const prefs = {
 const route = () => stacks[tab][stacks[tab].length - 1];
 const savePrefs = () => db.setSetting('prefs', prefs).catch(() => {});
 
-function go(next) { stopPreview(); route().scroll = view.scrollTop; stacks[tab].push(next); render('push'); }
+function go(next) { route().scroll = view.scrollTop; stacks[tab].push(next); render('push'); }
 function back() {
   if (stacks[tab].length < 2) return;
-  stopPreview();
   stacks[tab].pop();
   render('pop');
 }
@@ -49,7 +49,6 @@ function switchTab(id) {
     if (stacks[tab].length > 1) { stacks[tab].length = 1; render('pop'); } else view.scrollTo({ top: 0, behavior: 'smooth' });
     return;
   }
-  stopPreview();
   route().scroll = view.scrollTop;
   tab = id;
   render('fade');
@@ -136,32 +135,37 @@ const views = {
   },
 
   search(r) {
-    const on = r.mode === 'online';
+    const hint = { local: 'Titel, Künstler oder Album', online: 'Künstler oder Song', radio: 'Sender oder Musikrichtung' }[r.mode];
     return `<header class="head"><h1>Suche</h1></header>
-      <div class="segments two" role="tablist"><button role="tab" aria-selected="${!on}" data-a="searchMode" data-id="local">Meine Musik</button>
-        <button role="tab" aria-selected="${on}" data-a="searchMode" data-id="online">Online</button></div>
-      <div class="search-box">${icon('search')}<input id="q" type="search" value="${esc(r.q)}" placeholder="${on ? 'Freie Musik im Internet' : 'Titel, Künstler oder Album'}" aria-label="${on ? 'Online nach Titel oder Künstler suchen' : 'Suche nach Titel, Künstler oder Album'}"
+      <div class="segments three" role="tablist">${[['local', 'Meine Musik'], ['online', 'Online'], ['radio', 'Radio']].map(([k, n]) =>
+        `<button role="tab" aria-selected="${r.mode === k}" data-a="searchMode" data-id="${k}">${n}</button>`).join('')}</div>
+      <div class="search-box">${icon('search')}<input id="q" type="search" value="${esc(r.q)}" placeholder="${hint}" aria-label="Suche: ${hint}"
         autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
         <button class="icon-btn" id="q-clear" data-a="clearSearch" aria-label="Eingabe löschen" ${r.q ? '' : 'hidden'}>${icon('close')}</button></div>
-      <div id="results">${on ? onlineResults(r) : searchResults(r.q)}</div>`;
+      <div id="results">${resultsFor(r)}</div>`;
   },
 
   onlineArtist(r) {
     const head = `${topBar()}<header class="head"><h1>${esc(r.artist)}</h1></header>`;
     if (r.error) return head + retryBox(r.error);
     if (!r.data) return head + '<div class="empty small"><p role="status">Aufnahmen werden geladen …</p></div>';
-    return `${head}<p class="quiet">${r.data.length >= 100 ? 'Die 100 beliebtesten Einträge' : plural(r.data.length, 'Eintrag', 'Einträge')}</p>${onlineList(r.data)}`;
+    const { items, apple, pages } = r.data;
+    return `${head}${apple.length ? `<section><h2>Songs</h2>${appleNote}${trackRows(apple)}</section>` : ''}
+      ${items.length ? `<section><h2>Zum Speichern</h2><p class="quiet">Freie Aufnahmen aus dem Internet Archive.</p>${onlineList(items)}</section>` : ''}
+      ${apple.length || items.length ? '' : '<div class="empty small"><p>Hörproben oder freie Songs gibt es hier gerade nicht.</p></div>'}
+      ${pages.length ? `<section class="elsewhere"><h2>Offizielle Seiten</h2><ul>${pages.map(p => `<li><a href="${esc(p.url)}" target="_blank" rel="noopener"><span>${p.name}</span>${icon('chevron', 'dim')}</a></li>`).join('')}</ul></section>` : ''}${elsewhere(r.artist)}`;
   },
 
   online(r) {
     if (r.error) return topBar() + retryBox(r.error);
     if (!r.data) return topBar() + '<div class="empty small"><p role="status">Titelliste wird geladen …</p></div>';
     const d = r.data;
+    d.tracks.forEach(t => tracksByKey.set(t.key, t));
     const saved = savedSources();
     const open = d.tracks.filter(t => !saved.has(t.key) && !downloads.has(t.key));
     const rows = d.tracks.map((t, i) => {
       const state = saved.has(t.key) ? 'saved' : downloads.has(t.key) ? 'busy' : '';
-      return `<li class="row" data-track="${esc(t.key)}"><button class="row-main" data-a="preview" data-i="${i}" aria-label="In ${esc(t.title)} reinhören"><span class="num preview-icon">${icon(previewKey === t.key ? 'pause' : 'play')}</span>
+      return `<li class="row" data-track="${esc(t.key)}"><button class="row-main" data-a="preview" data-key="${esc(t.key)}" aria-label="In ${esc(t.title)} reinhören"><span class="num preview-icon">${icon('play')}</span>
         <span class="row-text"><span class="t">${esc(t.title)}</span><span class="s">${esc([t.artist, t.duration ? time(t.duration) : '', t.size ? bytes(t.size) : ''].filter(Boolean).join(', '))}</span></span></button>
         ${state === 'saved' ? `<span class="icon-btn accent" role="img" aria-label="Schon in deiner Bibliothek">${icon('check')}</span>`
         : state === 'busy' ? '<span class="icon-btn" role="img" aria-label="Wird gespeichert"><i class="spinner"></i></span>'
@@ -346,10 +350,8 @@ function searchResults(q) {
 
 const retryBox = text => `<div class="empty small"><h2>Das hat nicht geklappt</h2><p>${esc(text)}</p><button class="btn" data-a="retryItem">Noch einmal versuchen</button></div>`;
 
+// Songs, die gespeichert werden sollen:
 const downloads = new Map(); // Schlüssel -> Song, wartend oder gerade im Download
-let previewKey = '';
-const previewAudio = new Audio();
-previewAudio.preload = 'none';
 const savedSources = () => new Set(lib.allSongs().map(s => s.source).filter(Boolean));
 const onlineCover = (id, cls = '') => `<img class="cover ${cls}" src="${esc(online.coverUrl(id))}" alt="" loading="lazy" decoding="async">`;
 
@@ -374,25 +376,60 @@ function howTo() {
     ${importButton.replace('btn-main', 'btn-main wide')}` });
 }
 
+const resultsFor = r => ({ local: () => searchResults(r.q), online: () => onlineResults(r), radio: () => radioResults(r) }[r.mode]());
 function onlineResults(r) {
   return onlineBody(r) + (r.q.trim() ? elsewhere(r.q) : '');
 }
 function onlineBody(r) {
   if (!r.q.trim()) {
-    return `<div class="empty small"><p>Finde freie Musik und Live-Mitschnitte im Internet Archive, hör rein und speichere sie für unterwegs. Aktuelle Charts gibt es dort kaum.</p>
-      <p>Dein Suchwort wird dafür an archive.org gesendet.</p></div>`;
+    return `<div class="empty small"><p>Such nach einem Künstler: Von den großen gibt es Hörproben von Apple. Freie Musik kannst du ganz hören und zum Teil für unterwegs speichern.</p>
+      <p>Dein Suchwort wird dafür an MusicBrainz, Audius und das Internet Archive gesendet.</p></div>`;
   }
   if (r.error) return `<div class="empty small"><h2>Das hat nicht geklappt</h2><p>${esc(r.error)}</p><button class="btn" data-a="retrySearch">Noch einmal versuchen</button></div>`;
   if (!r.items) return '<div class="empty small"><p role="status">Suche läuft …</p></div>';
-  const { artists, items } = r.items;
-  if (!items.length) return `<div class="empty small"><h2>Keine Treffer</h2><p>Zu „${esc(r.q.trim())}“ gibt es dort keine freie Musik. Versuch es mit einem Künstler oder einer Musikrichtung.</p></div>`;
-  return (artists.length ? `<section><h2>Künstler</h2><ul class="rows online-artists">${artists.map(a => `<li class="row"><button class="row-main tall" data-a="onlineArtist" data-id="${esc(a.name)}">${onlineCover(a.id, 'round')}
-    <span class="row-text"><span class="t">${esc(a.name)}</span><span class="s">Künstler</span></span>${icon('chevron', 'dim')}</button></li>`).join('')}</ul></section>` : '') +
-    `<section><h2>Alben und Aufnahmen</h2>${onlineList(items)}</section>`;
+  const { artists, items, audius } = r.items;
+  if (!items.length && !artists.length && !audius.length) return `<div class="empty small"><h2>Keine Treffer</h2><p>Zu „${esc(r.q.trim())}“ haben wir nichts gefunden. Prüfe die Schreibweise oder versuch es mit einem anderen Wort.</p></div>`;
+  return (artists.length ? `<section><h2>Künstler</h2><ul class="rows online-artists">${artists.map(artistResult).join('')}</ul></section>` : '') +
+    (audius.length ? `<section><h2>Ganze Songs</h2><p class="quiet">Kostenlos bei Audius, solange du online bist.</p>${trackRows(audius)}</section>` : '') +
+    (items.length ? `<section><h2>Zum Speichern</h2><p class="quiet">Freie Alben und Aufnahmen aus dem Internet Archive.</p>${onlineList(items)}</section>` : '');
+}
+const appleNote = '<p class="quiet">Hörproben, bereitgestellt von iTunes. Über den Pfeil findest du den ganzen Song bei Apple Music.</p>';
+function artistResult(a) {
+  const cover = a.id ? onlineCover(a.id, 'round') : `<img class="cover round" src="${esc(generatedCover(a.name).url)}" alt="">`;
+  return `<li class="row"><button class="row-main tall" data-a="onlineArtist" data-id="${esc(a.name)}" data-mbid="${esc(a.mbid || '')}" data-archive="${a.id ? 1 : ''}">${cover}
+    <span class="row-text"><span class="t">${esc(a.name)}</span><span class="s">${esc(a.note || 'Künstler')}</span></span>${icon('chevron', 'dim')}</button></li>`;
 }
 function onlineList(items) {
   return `<ul class="rows online-list">${items.map(x => `<li class="row"><button class="row-main tall" data-a="onlineItem" data-id="${esc(x.id)}">${onlineCover(x.id)}
     <span class="row-text"><span class="t">${esc(x.title)}</span><span class="s">${esc([x.artist, x.year].filter(Boolean).join(', '))}</span></span>${icon('chevron', 'dim')}</button></li>`).join('')}</ul>`;
+}
+
+/** Fragt alle Quellen gleichzeitig. Fällt eine aus, zählen die übrigen. */
+async function searchEverywhere(q, signal) {
+  const all = await Promise.allSettled([online.search(q, signal), catalog.findArtists(q, signal), catalog.audiusSongs(q, signal)]);
+  if (all.every(x => x.status === 'rejected')) throw all[0].reason;
+  const [archive, artists, audius] = all.map(x => (x.status === 'fulfilled' ? x.value : null));
+  const found = archive || { artists: [], items: [] };
+  const key = n => lib.normalize(n).replace(/^the /, '');
+  const want = key(q);
+  const merged = new Map();
+  // Gleichnamige Künstler bleiben getrennt, der bekannteste zuerst.
+  for (const a of artists || []) merged.set(merged.has(key(a.name)) ? a.mbid : key(a.name), { ...a });
+  for (const a of found.artists) {
+    if (merged.has(key(a.name))) merged.get(key(a.name)).id = a.id;
+    else merged.set(key(a.name), { name: a.name, id: a.id });
+  }
+  const rank = a => (key(a.name) === want ? 0 : key(a.name).startsWith(want) ? 1 : 2);
+  return {
+    artists: [...merged.values()].map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i).slice(0, 6).map(x => x.a),
+    items: found.items, audius: audius || [],
+  };
+}
+async function loadArtist(r) {
+  const [items, details] = await Promise.allSettled([r.archive ? online.artistItems(r.artist) : [], r.mbid ? catalog.artistDetails(r.mbid) : { apple: [], pages: [] }]);
+  const failed = [r.archive && items, r.mbid && details].filter(Boolean);
+  if (failed.length && failed.every(x => x.status === 'rejected')) throw failed[0].reason;
+  return { items: items.value || [], ...(details.value || { apple: [], pages: [] }) };
 }
 
 let searchTimer = 0;
@@ -402,11 +439,11 @@ function onlineSearch(r, delay) {
   if (searchAbort) searchAbort.abort();
   r.items = null;
   r.error = '';
-  if (!r.q.trim()) return;
+  if (!r.q.trim() && r.mode !== 'radio') return;
   const abort = searchAbort = new AbortController();
-  const show = () => { if (route() === r && r.mode === 'online') $('#results').innerHTML = onlineResults(r); };
+  const show = () => { if (route() === r && r.mode !== 'local') { $('#results').innerHTML = resultsFor(r); markPreview(); } };
   searchTimer = setTimeout(async () => {
-    try { r.items = await online.search(r.q, abort.signal); } catch (err) {
+    try { r.items = await (r.mode === 'radio' ? catalog.stations(r.q, abort.signal) : searchEverywhere(r.q, abort.signal)); } catch (err) {
       if (abort.signal.aborted) return;
       r.error = db.explainError(err);
     }
@@ -420,38 +457,161 @@ async function openOnline(r) {
 }
 async function loadItem(r) {
   r.error = '';
-  try { r.data = await (r.name === 'onlineArtist' ? online.artistItems(r.artist) : online.loadItem(r.id)); } catch (err) { r.error = db.explainError(err); }
+  try { r.data = await (r.name === 'onlineArtist' ? loadArtist(r) : online.loadItem(r.id)); } catch (err) { r.error = db.explainError(err); }
   if (route() === r) render();
 }
 
-function stopPreview() {
-  if (!previewKey) return;
-  previewKey = '';
-  previewAudio.pause();
-  previewAudio.removeAttribute('src');
-  previewAudio.load();
-  markPreview();
+/* ----- Live-Wiedergabe: Radio, Hörproben und Streams aus dem Internet ----- */
+
+const liveAudio = new Audio();
+liveAudio.preload = 'none';
+let live = null; // { key, kind, title, artist, cover, url, link, playing }
+const tracksByKey = new Map(); // alle gerade angezeigten Online-Songs und Sender
+let favStations = [];
+
+const fallbackCover = t => generatedCover(`${t.title}|${t.artist || ''}`).url;
+const trackCover = (t, cls = '') => `<img class="cover ${cls}" src="${esc(t.cover || fallbackCover(t))}" data-fallback="${esc(fallbackCover(t))}" alt="" loading="lazy" decoding="async">`;
+// Senderlogos fehlen oft. Dann das Ersatz-Cover zeigen.
+document.addEventListener('error', e => {
+  const f = e.target.dataset && e.target.dataset.fallback;
+  if (f) { delete e.target.dataset.fallback; e.target.src = f; }
+}, true);
+
+function startLive(track) {
+  if (player.wantPlay) player.pause();
+  live = { ...track, playing: true };
+  const mine = live;
+  liveAudio.src = track.url;
+  liveAudio.play().catch(err => {
+    if (err.name === 'AbortError' || live !== mine || err.name === 'NotSupportedError') return; // „error“ meldet sich selbst
+    liveFailed();
+  });
+  if (track.kind === 'radio') catalog.countStation(track.id);
+  liveMetadata(mine);
+  updatePlayer();
+}
+function liveFailed() {
+  const radio = live && live.kind === 'radio';
+  stopLive();
+  showError({ userMessage: navigator.onLine === false ? 'Du bist offline. Dafür brauchst du Internet.'
+    : radio ? 'Dieser Sender ist gerade nicht erreichbar. Probier einen anderen.' : 'Der Song lässt sich gerade nicht abspielen. Versuche es noch einmal.' });
+}
+function stopLive() {
+  if (!live) return false;
+  const was = live.playing;
+  live = null;
+  liveAudio.pause();
+  liveAudio.removeAttribute('src');
+  liveAudio.load();
+  if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
+  player._announce(); // Sperrbildschirm wieder dem eigenen Song überlassen
+  player._playbackState();
+  shownId = null;
+  updatePlayer();
+  return was;
+}
+function pauseLive() {
+  live.playing = false;
+  liveAudio.pause();
+  liveState();
+}
+function resumeLive() {
+  live.playing = true;
+  if (live.kind === 'radio') liveAudio.src = live.url; // Radio läuft weiter: beim aktuellen Programm einsteigen
+  const mine = live;
+  liveAudio.play().catch(err => { if (live === mine && err.name !== 'AbortError' && err.name !== 'NotSupportedError') liveFailed(); });
+  liveState();
+}
+function liveState() {
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = live.playing ? 'playing' : 'paused';
+  updatePlayer();
+}
+/** Tasten auf Sperrbildschirm und Kopfhörer. Ohne Aktion: läuft gerade etwas live? */
+function liveControl(action) {
+  if (!live) return false;
+  if (action === 'play') resumeLive();
+  else if (action === 'pause') pauseLive();
+  else if (action === 'stop') return stopLive();
+  return true;
+}
+async function liveMetadata(t) {
+  if (!('mediaSession' in navigator) || !window.MediaMetadata) return;
+  const base = { title: t.title, artist: t.artist || '', album: t.kind === 'radio' ? 'Radio' : t.album || '' };
+  navigator.mediaSession.metadata = new MediaMetadata(base);
+  try { navigator.mediaSession.setPositionState(); } catch { /* unkritisch */ }
+  const src = t.cover || await artworkDataUrl({ title: t.title, artist: t.artist || '', album: '' }).catch(() => '');
+  if (live === t && src) navigator.mediaSession.metadata = new MediaMetadata({ ...base, artwork: [{ src, sizes: '512x512' }] });
+}
+liveAudio.addEventListener('ended', () => { if (live) stopLive(); });
+liveAudio.addEventListener('error', () => { if (live && liveAudio.getAttribute('src')) liveFailed(); });
+liveAudio.addEventListener('playing', () => { if (live) { live.playing = true; liveState(); } });
+liveAudio.addEventListener('pause', () => { // z. B. Anruf oder gezogene Kopfhörer
+  if (live && live.playing && liveAudio.paused && !liveAudio.ended && liveAudio.currentTime > 0) { live.playing = false; liveState(); }
+});
+liveAudio.addEventListener('timeupdate', () => {
+  if (!live) return;
+  const d = liveAudio.duration;
+  $('#mini-bar').style.transform = `scaleX(${Number.isFinite(d) && d ? liveAudio.currentTime / d : 1})`;
+  player._checkSleep();
+});
+
+function preview(track) {
+  if (live && live.key === track.key) { if (live.playing) pauseLive(); else resumeLive(); } else startLive(track);
 }
 function markPreview() {
-  view.querySelectorAll('[data-track]').forEach(el => {
-    const on = el.dataset.track === previewKey;
+  document.querySelectorAll('[data-track]').forEach(el => {
+    const on = Boolean(live && el.dataset.track === live.key);
     el.classList.toggle('current', on);
-    $('.preview-icon', el).innerHTML = icon(on ? 'pause' : 'play');
+    $('.preview-icon', el).innerHTML = icon(on && live.playing ? 'pause' : 'play');
   });
 }
-function preview(track) {
-  if (previewKey === track.key) { stopPreview(); return; }
-  if (player.wantPlay) player.pause();
-  previewKey = track.key;
-  previewAudio.src = track.url;
-  previewAudio.play().catch(err => {
-    if (err.name === 'AbortError' || previewKey !== track.key) return;
-    stopPreview();
-    showError({ userMessage: 'Reinhören klappt gerade nicht. Prüfe deine Verbindung und versuche es noch einmal.' });
-  });
-  markPreview();
+
+const LINK_NAME = { apple: 'Bei Apple Music ansehen', audius: 'Bei Audius ansehen', radio: 'Website des Senders' };
+function trackRow(t) {
+  tracksByKey.set(t.key, t);
+  const fav = t.kind === 'radio' && favStations.some(s => s.key === t.key);
+  const right = t.kind === 'radio'
+    ? `<button class="icon-btn heart ${fav ? 'on' : ''}" data-a="favStation" data-key="${esc(t.key)}" aria-pressed="${fav}" aria-label="${esc(t.title)} als Lieblingssender">${icon('heart')}</button>`
+    : `<a class="icon-btn" href="${esc(t.link)}" target="_blank" rel="noopener" aria-label="${esc(t.title)}: ${LINK_NAME[t.kind]}">${icon('external')}</a>`;
+  const sub = [t.artist, t.duration ? time(t.duration) : ''].filter(Boolean).join(', ');
+  return `<li class="row" data-track="${esc(t.key)}"><button class="row-main" data-a="preview" data-key="${esc(t.key)}" aria-label="${esc(t.title)} abspielen">
+    <span class="art">${trackCover(t)}<span class="preview-icon">${icon('play')}</span></span>
+    <span class="row-text"><span class="t">${esc(t.title)}</span><span class="s">${esc(sub)}</span></span></button>${right}</li>`;
 }
-previewAudio.addEventListener('ended', stopPreview);
+const trackRows = list => `<ul class="rows">${list.map(trackRow).join('')}</ul>`;
+
+function liveMenu() {
+  const t = live;
+  openMenu(t.kind === 'radio' ? 'Radio' : t.kind === 'apple' ? 'Hörprobe' : 'Online-Song', [
+    t.kind === 'radio' && { icon: 'heart', label: favStations.some(s => s.key === t.key) ? 'Aus Lieblingssendern entfernen' : 'Zu Lieblingssendern', run: guard(() => toggleStation(t)) },
+    { icon: 'moon', label: 'Sleep-Timer', note: sleepLeft(), run: () => actions.sleep() },
+    t.link && LINK_NAME[t.kind] && { icon: 'external', label: LINK_NAME[t.kind], run: () => { window.open(t.link, '_blank', 'noopener'); } },
+    { icon: 'close', label: 'Beenden', run: () => stopLive() },
+  ], `<div class="menu-head">${trackCover(t)}<div class="row-text"><span class="t">${esc(t.title)}</span><span class="s">${esc(t.artist || '')}</span></div></div>`);
+}
+async function toggleStation(t) {
+  const had = favStations.some(s => s.key === t.key);
+  const { playing, ...station } = t;
+  const next = had ? favStations.filter(s => s.key !== t.key) : [station, ...favStations];
+  await db.setSetting('stations', next);
+  favStations = next;
+  toast(had ? 'Aus Lieblingssendern entfernt' : 'Zu Lieblingssendern hinzugefügt');
+  render();
+}
+
+/* ----- Radio ----- */
+
+const GENRES = ['Deutschrap', 'Hip Hop', 'Charts', 'Pop', 'Rock', 'Dance', 'Techno', 'R&B', 'Schlager', 'Oldies', 'Chillout', 'Jazz'];
+function radioResults(r) {
+  const chips = `<div class="chips">${GENRES.map(g => `<button data-a="genre" data-id="${esc(g)}" aria-pressed="${r.q === g}">${esc(g)}</button>`).join('')}</div>`;
+  const mine = !r.q.trim() && favStations.length ? `<section><h2>Lieblingssender</h2>${trackRows(favStations)}</section>` : '';
+  let body;
+  if (r.error) body = `<div class="empty small"><h2>Das hat nicht geklappt</h2><p>${esc(r.error)}</p><button class="btn" data-a="retrySearch">Noch einmal versuchen</button></div>`;
+  else if (!r.items) body = '<div class="empty small"><p role="status">Sender werden gesucht …</p></div>';
+  else if (!r.items.length) body = '<div class="empty small"><h2>Kein Sender gefunden</h2><p>Such nach einem Sendernamen oder tippe oben auf eine Musikrichtung.</p></div>';
+  else body = `<section><h2>${r.q.trim() ? 'Sender' : 'Beliebt in Deutschland'}</h2>${trackRows(r.items)}</section>`;
+  return chips + mine + body;
+}
 
 let downloadAbort = null;
 async function saveTracks(tracks) {
@@ -520,7 +680,7 @@ function render(anim = '') {
   }
   if (r.name === 'settings') showStorage();
   if (r.name === 'search') bindSearch(r);
-  if (r.name === 'online' && previewKey) markPreview();
+  markPreview();
   markPlaying();
 }
 
@@ -528,10 +688,11 @@ function bindSearch(r) {
   const input = $('#q');
   input.addEventListener('input', () => {
     r.q = input.value;
-    if (r.mode === 'online') onlineSearch(r, 600);
-    $('#results').innerHTML = r.mode === 'online' ? onlineResults(r) : searchResults(r.q);
+    if (r.mode !== 'local') onlineSearch(r, 700);
+    $('#results').innerHTML = resultsFor(r);
     $('#q-clear').hidden = !r.q;
     markPlaying();
+    markPreview();
   });
   input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
 }
@@ -556,7 +717,7 @@ async function showStorage() {
 const player = new Player($('#audio'), {
   getSong: id => lib.songs.get(id),
   loadFile: lib.loadFile,
-  onChange: () => { if (player.wantPlay) stopPreview(); updatePlayer(); saveSession(); },
+  onChange: () => { if (player.wantPlay && live) stopLive(); updatePlayer(); saveSession(); },
   onTime: updateTime,
   onStarted: guard(async song => { song.lastPlayed = Date.now(); await lib.saveSong(song); refreshHome(); }),
   onCounted: guard(async song => { song.playCount++; await lib.saveSong(song); refreshHome(); }),
@@ -565,6 +726,7 @@ const player = new Player($('#audio'), {
     song.duration = d;
     lib.saveSong(song).catch(() => {});
   },
+  live: liveControl,
   onError: showError,
   onSleep: () => toast('Sleep-Timer: Wiedergabe angehalten'),
 });
@@ -588,7 +750,34 @@ let ready = false;
 let lastSaved = 0;
 
 let shownId = null;
+function playButton(id, playing) {
+  const b = $(id);
+  if (b.dataset.state === String(playing)) return;
+  b.dataset.state = String(playing);
+  b.innerHTML = icon(playing ? 'pause' : 'play');
+  b.setAttribute('aria-label', playing ? 'Pause' : 'Abspielen');
+}
 function updatePlayer() {
+  markPreview();
+  $('#mini-next').innerHTML = icon(live ? 'close' : 'next');
+  $('#mini-next').setAttribute('aria-label', live ? 'Beenden' : 'Nächster Song');
+  if (live) {
+    const m = $('#mini');
+    m.hidden = false;
+    document.body.classList.add('has-mini');
+    if (shownId !== live.key) {
+      shownId = live.key;
+      $('#mini-cover').dataset.fallback = fallbackCover(live);
+      $('#mini-cover').src = live.cover || fallbackCover(live);
+      $('#mini-title').textContent = live.title;
+      $('#mini-artist').textContent = { radio: 'Radio, live', apple: `Hörprobe, ${live.artist}` }[live.kind] || live.artist;
+      $('#mini-bar').style.transform = 'scaleX(0)';
+    }
+    playButton('#mini-play', live.playing);
+    updateSleep();
+    markPlaying();
+    return;
+  }
   const song = player.song;
   $('#mini').hidden = !song;
   document.body.classList.toggle('has-mini', Boolean(song));
@@ -607,13 +796,8 @@ function updatePlayer() {
     largeCoverUrl(song).then(url => { if (shownId === song.id && url !== c.url) big.src = url; }).catch(() => {});
   }
   const playing = player.wantPlay;
-  for (const id of ['#mini-play', '#p-play']) {
-    const b = $(id);
-    if (b.dataset.state === String(playing)) continue;
-    b.dataset.state = String(playing);
-    b.innerHTML = icon(playing ? 'pause' : 'play');
-    b.setAttribute('aria-label', playing ? 'Pause' : 'Abspielen');
-  }
+  playButton('#mini-play', playing);
+  playButton('#p-play', playing);
   $('#player').classList.toggle('playing', playing);
   $('#p-label').textContent = player.label || 'Warteschlange';
   const sh = $('#p-shuffle');
@@ -659,7 +843,7 @@ const setTime = (pos, dur) => {
 function updateTime() {
   const dur = player.duration;
   const pos = player.position;
-  $('#mini-bar').style.transform = `scaleX(${dur ? Math.min(1, pos / dur) : 0})`;
+  if (!live) $('#mini-bar').style.transform = `scaleX(${dur ? Math.min(1, pos / dur) : 0})`;
   $('#p-dur').textContent = time(dur);
   if (!slider.active) setTime(pos, dur);
   const s = $('#seek');
@@ -678,7 +862,7 @@ $('#seek').addEventListener('keydown', e => {
 });
 
 function markPlaying() {
-  const id = player.song ? player.song.id : '';
+  const id = player.song && !live ? player.song.id : '';
   document.querySelectorAll('[data-song]').forEach(el => el.classList.toggle('current', el.dataset.song === id));
 }
 
@@ -971,15 +1155,17 @@ const actions = {
       },
     })), '<p class="quiet">Noch einmal auf den gewählten Eintrag tippen kehrt die Reihenfolge um.</p>');
   },
-  clearSearch: () => { route().q = ''; onlineSearch(route(), 0); render(); $('#q').focus(); },
+  clearSearch: () => { route().q = ''; if (route().mode !== 'local') onlineSearch(route(), 0); render(); $('#q').focus(); },
 
-  searchMode: d => { const r = route(); r.mode = d.id; if (d.id === 'online') onlineSearch(r, 0); render(); },
+  searchMode: d => { const r = route(); r.mode = d.id; r.items = null; if (d.id !== 'local') onlineSearch(r, 0); render(); },
   howTo,
   retrySearch: () => { onlineSearch(route(), 0); render(); },
   onlineItem: d => openOnline({ name: 'online', id: d.id }),
-  onlineArtist: d => openOnline({ name: 'onlineArtist', artist: d.id }),
+  onlineArtist: d => openOnline({ name: 'onlineArtist', artist: d.id, mbid: d.mbid, archive: Boolean(d.archive) }),
   retryItem: () => { const r = route(); const p = loadItem(r); render(); return p; },
-  preview: d => preview(route().data.tracks[d.i]),
+  preview: d => { const t = tracksByKey.get(d.key); if (t) preview(t); },
+  favStation: d => toggleStation(tracksByKey.get(d.key)),
+  genre: d => { const r = route(); r.q = r.q === d.id ? '' : d.id; onlineSearch(r, 0); render(); },
   saveTrack: d => saveTracks([route().data.tracks[d.i]]),
   saveAll: async () => {
     const { data } = route();
@@ -992,17 +1178,17 @@ const actions = {
   playRow: d => { const l = lists[d.list]; player.playList(l.ids, Number(d.i), { label: l.label }); },
   playAll: d => { const l = lists[d.list]; player.playList(l.ids, 0, { shuffle: false, label: l.label }); },
   shuffleAll: d => { const l = lists[d.list]; player.playList(l.ids, null, { shuffle: true, label: l.label }); },
-  toggle: () => player.toggle(),
-  next: () => player.next(),
+  toggle: () => { if (live) preview(live); else player.toggle(); },
+  next: () => { if (live) stopLive(); else player.next(); },
   prev: () => player.prev(),
   shuffle: () => { player.toggleShuffle(); toast(player.shuffle ? 'Zufallswiedergabe an' : 'Zufallswiedergabe aus'); },
   repeat: () => { player.cycleRepeat(); toast({ off: 'Wiederholen aus', all: 'Alle Songs wiederholen', one: 'Diesen Song wiederholen' }[player.repeat]); },
-  openPlayer, closePlayer,
+  openPlayer: () => { if (live) liveMenu(); else openPlayer(); }, closePlayer,
   favCurrent: () => player.song && toggleFavorite(player.song),
   currentMenu: () => player.song && songMenu(player.song),
   sleep: () => openMenu('Sleep-Timer', [
     ...[5, 15, 30, 45, 60, 90].map(m => ({ icon: 'moon', label: `${m} Minuten`, run: () => { player.setSleep(m); toast(`Musik stoppt in ${m} Minuten`); } })),
-    { icon: 'note', label: 'Am Ende dieses Songs', checked: Boolean(player.sleep && player.sleep.endOfSong), run: () => { player.setSleep('song'); toast('Musik stoppt nach diesem Song'); } },
+    !live && { icon: 'note', label: 'Am Ende dieses Songs', checked: Boolean(player.sleep && player.sleep.endOfSong), run: () => { player.setSleep('song'); toast('Musik stoppt nach diesem Song'); } },
     player.sleep && { icon: 'close', label: 'Timer ausschalten', note: sleepLeft(), danger: true, run: () => { player.setSleep(0); toast('Sleep-Timer aus'); } },
   ]),
   queue: openQueue,
@@ -1114,6 +1300,7 @@ refreshLayers();
     await lib.load();
     const saved = await db.getSetting('prefs', null);
     if (saved) { prefs.section = saved.section; Object.assign(prefs.sort, saved.sort); }
+    favStations = await db.getSetting('stations', []);
     player.restore(await db.getSetting('session', null));
     ready = true;
     render('fade');

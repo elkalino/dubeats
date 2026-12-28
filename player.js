@@ -29,6 +29,7 @@ function shuffled(list) {
 export class Player {
   /**
    * hooks: getSong(id), loadFile(id) -> Promise<Blob>, onChange(), onTime(),
+   *        live(aktion) -> true, wenn gerade Radio oder eine Hörprobe läuft,
    *        onStarted(song), onCounted(song), onDuration(song, sek), onError(text), onSleep()
    */
   constructor(audio, hooks) {
@@ -409,7 +410,7 @@ export class Player {
     if (!this.sleep || !this.sleep.until) return;
     if (Date.now() < this.sleep.until) return;
     this.sleep = null;
-    const was = this.wantPlay;
+    const was = this.wantPlay || this.hooks.live('stop');
     this.pause();
     if (was) this.hooks.onSleep();
   }
@@ -419,11 +420,13 @@ export class Player {
   _bindMediaSession() {
     if (!('mediaSession' in navigator)) return;
     const set = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn); } catch { /* nicht unterstützt */ } };
-    set('play', () => this.play());
-    set('pause', () => this.pause());
-    set('previoustrack', () => this.prev());
-    set('nexttrack', () => this.next());
-    set('seekto', d => { if (Number.isFinite(d.seekTime)) this.seek(d.seekTime); });
+    // Läuft gerade Radio oder eine Hörprobe, steuern die Tasten diese Wiedergabe.
+    const own = (action, fn) => () => { if (!this.hooks.live(action)) fn(); };
+    set('play', own('play', () => this.play()));
+    set('pause', own('pause', () => this.pause()));
+    set('previoustrack', own('prev', () => this.prev()));
+    set('nexttrack', own('next', () => this.next()));
+    set('seekto', d => { if (Number.isFinite(d.seekTime) && !this.hooks.live('seek')) this.seek(d.seekTime); });
     // Absichtlich leer: Sonst zeigt iOS ±10-Sekunden-Tasten statt Vor/Zurück.
     set('seekbackward', null);
     set('seekforward', null);
@@ -434,6 +437,7 @@ export class Player {
     if (!song || !('mediaSession' in navigator) || !window.MediaMetadata) return;
     const base = { title: song.title, artist: song.artist || 'Unbekannter Künstler', album: song.album || '' };
     const show = src => {
+      if (this.hooks.live()) return;
       navigator.mediaSession.metadata = new MediaMetadata(
         src ? { ...base, artwork: [{ src, sizes: '512x512', type: 'image/jpeg' }] } : base);
     };
@@ -447,10 +451,10 @@ export class Player {
     } catch { /* ohne Bild weiter */ }
   }
   _playbackState() {
-    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = this.wantPlay ? 'playing' : 'paused';
+    if ('mediaSession' in navigator && !this.hooks.live()) navigator.mediaSession.playbackState = this.wantPlay ? 'playing' : 'paused';
   }
   _positionState() {
-    if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
+    if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState || this.hooks.live()) return;
     const duration = this.duration;
     if (!duration) return;
     try {

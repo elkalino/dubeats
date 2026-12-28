@@ -17,20 +17,20 @@ const seconds = v => {
 };
 const fail = userMessage => ({ userMessage });
 
-async function request(url, signal) {
+export async function request(url, signal) {
   const timeout = new AbortController();
   const stop = () => timeout.abort();
   if (signal) signal.addEventListener('abort', stop);
   const timer = setTimeout(stop, 25000);
   try {
     const res = await fetch(url, { signal: timeout.signal });
-    if (!res.ok) throw fail(`Das Internet Archive antwortet gerade nicht richtig (Fehler ${res.status}). Versuche es später noch einmal.`);
+    if (!res.ok) throw fail(`Die Musikquelle antwortet gerade nicht richtig (Fehler ${res.status}). Versuche es später noch einmal.`);
     return await res.json();
   } catch (err) {
     if (signal && signal.aborted) throw err;
     if (err.userMessage) throw err;
     throw fail(navigator.onLine === false ? 'Du bist offline. Die Online-Suche braucht Internet.'
-      : 'Das Internet Archive ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.');
+      : 'Die Musikquelle ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.');
   } finally {
     clearTimeout(timer);
   }
@@ -99,6 +99,8 @@ export async function loadItem(id) {
     url: `${BASE}/download/${path(id, f.name)}`,
     readUrl: readUrl(id, f.name),
     coverUrl: image ? readUrl(id, image.name) : '',
+    kind: 'archive',
+    cover: coverUrl(id),
     fileName: f.name.split('/').pop(),
     title: first(f.title) || f.name.split('/').pop().replace(/\.[^.]+$/, ''),
     artist: first(f.artist) || first(f.creator) || artist,
