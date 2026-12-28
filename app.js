@@ -9,7 +9,7 @@ import {
   makeSortable, makeSlider, dragToClose, refreshLayers, closeTopSheet,
 } from './ui.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const view = $('#view');
 const isStandalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -146,8 +146,15 @@ const views = {
       <div id="results">${on ? onlineResults(r) : searchResults(r.q)}</div>`;
   },
 
+  onlineArtist(r) {
+    const head = `${topBar()}<header class="head"><h1>${esc(r.artist)}</h1></header>`;
+    if (r.error) return head + retryBox(r.error);
+    if (!r.data) return head + '<div class="empty small"><p role="status">Aufnahmen werden geladen …</p></div>';
+    return `${head}<p class="quiet">${r.data.length >= 100 ? 'Die 100 beliebtesten Einträge' : plural(r.data.length, 'Eintrag', 'Einträge')}</p>${onlineList(r.data)}`;
+  },
+
   online(r) {
-    if (r.error) return topBar() + `<div class="empty small"><h2>Das hat nicht geklappt</h2><p>${esc(r.error)}</p><button class="btn" data-a="retryItem">Noch einmal versuchen</button></div>`;
+    if (r.error) return topBar() + retryBox(r.error);
     if (!r.data) return topBar() + '<div class="empty small"><p role="status">Titelliste wird geladen …</p></div>';
     const d = r.data;
     const saved = savedSources();
@@ -337,6 +344,8 @@ function searchResults(q) {
 
 /* ----- Online-Suche ----- */
 
+const retryBox = text => `<div class="empty small"><h2>Das hat nicht geklappt</h2><p>${esc(text)}</p><button class="btn" data-a="retryItem">Noch einmal versuchen</button></div>`;
+
 const downloads = new Map(); // Schlüssel -> Song, wartend oder gerade im Download
 let previewKey = '';
 const previewAudio = new Audio();
@@ -351,8 +360,14 @@ function onlineResults(r) {
   }
   if (r.error) return `<div class="empty small"><h2>Das hat nicht geklappt</h2><p>${esc(r.error)}</p><button class="btn" data-a="retrySearch">Noch einmal versuchen</button></div>`;
   if (!r.items) return '<div class="empty small"><p role="status">Suche läuft …</p></div>';
-  if (!r.items.length) return `<div class="empty small"><h2>Keine Treffer</h2><p>Zu „${esc(r.q.trim())}“ gibt es dort keine freie Musik. Versuch es mit einem Künstler oder einer Musikrichtung.</p></div>`;
-  return `<ul class="rows online-list">${r.items.map(x => `<li class="row"><button class="row-main tall" data-a="onlineItem" data-id="${esc(x.id)}">${onlineCover(x.id)}
+  const { artists, items } = r.items;
+  if (!items.length) return `<div class="empty small"><h2>Keine Treffer</h2><p>Zu „${esc(r.q.trim())}“ gibt es dort keine freie Musik. Versuch es mit einem Künstler oder einer Musikrichtung.</p></div>`;
+  return (artists.length ? `<section><h2>Künstler</h2><ul class="rows online-artists">${artists.map(a => `<li class="row"><button class="row-main tall" data-a="onlineArtist" data-id="${esc(a.name)}">${onlineCover(a.id, 'round')}
+    <span class="row-text"><span class="t">${esc(a.name)}</span><span class="s">Künstler</span></span>${icon('chevron', 'dim')}</button></li>`).join('')}</ul></section>` : '') +
+    `<section><h2>Alben und Aufnahmen</h2>${onlineList(items)}</section>`;
+}
+function onlineList(items) {
+  return `<ul class="rows online-list">${items.map(x => `<li class="row"><button class="row-main tall" data-a="onlineItem" data-id="${esc(x.id)}">${onlineCover(x.id)}
     <span class="row-text"><span class="t">${esc(x.title)}</span><span class="s">${esc([x.artist, x.year].filter(Boolean).join(', '))}</span></span>${icon('chevron', 'dim')}</button></li>`).join('')}</ul>`;
 }
 
@@ -375,14 +390,13 @@ function onlineSearch(r, delay) {
   }, delay);
 }
 
-async function openItem(id) {
-  const r = { name: 'online', id };
+async function openOnline(r) {
   go(r);
   await loadItem(r);
 }
 async function loadItem(r) {
   r.error = '';
-  try { r.data = await online.loadItem(r.id); } catch (err) { r.error = db.explainError(err); }
+  try { r.data = await (r.name === 'onlineArtist' ? online.artistItems(r.artist) : online.loadItem(r.id)); } catch (err) { r.error = db.explainError(err); }
   if (route() === r) render();
 }
 
@@ -937,7 +951,8 @@ const actions = {
 
   searchMode: d => { const r = route(); r.mode = d.id; if (d.id === 'online') onlineSearch(r, 0); render(); },
   retrySearch: () => { onlineSearch(route(), 0); render(); },
-  onlineItem: d => openItem(d.id),
+  onlineItem: d => openOnline({ name: 'online', id: d.id }),
+  onlineArtist: d => openOnline({ name: 'onlineArtist', artist: d.id }),
   retryItem: () => { const r = route(); const p = loadItem(r); render(); return p; },
   preview: d => preview(route().data.tracks[d.i]),
   saveTrack: d => saveTracks([route().data.tracks[d.i]]),

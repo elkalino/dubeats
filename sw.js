@@ -1,6 +1,6 @@
 // Dubeats – Service Worker: hält die App-Dateien offline bereit.
 // WICHTIG: Wenn du eine Datei der App änderst, erhöhe hier die Nummer.
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const PREFIX = 'tonfalter-'; // interner Name, bitte nicht ändern
 const CACHE = PREFIX + VERSION;
 

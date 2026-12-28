@@ -1,4 +1,5 @@
 // Dubeats – Online-Suche nach frei verfügbarer Musik im Internet Archive (archive.org)
+import { normalize } from './library.js';
 
 const BASE = 'https://archive.org';
 /** Nur Sammlungen, die zum Laden freigegeben sind, oder Einträge mit Creative-Commons-Lizenz. */
@@ -38,17 +39,44 @@ async function request(url, signal) {
 export const coverUrl = id => `${BASE}/services/img/${encodeURIComponent(id)}`;
 export const pageUrl = id => `${BASE}/details/${encodeURIComponent(id)}`;
 
-export async function search(text, signal) {
-  const words = text.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean).slice(0, 8);
-  if (!words.length) return [];
-  const q = words.map(w => `(title:"${w}" OR creator:"${w}")`).join(' AND ') + ` AND mediatype:audio AND ${FREE}`;
-  const params = new URLSearchParams({ q, rows: '40', page: '1', output: 'json' });
+async function query(q, rows, signal) {
+  const params = new URLSearchParams({ q: `${q} AND mediatype:audio AND ${FREE}`, rows: String(rows), page: '1', output: 'json' });
   ['identifier', 'title', 'creator', 'year'].forEach(f => params.append('fl[]', f));
   params.append('sort[]', 'downloads desc');
   const data = await request(`${BASE}/advancedsearch.php?${params}`, signal);
-  const docs = (data.response && data.response.docs) || [];
-  return docs.map(d => ({ id: d.identifier, title: first(d.title) || d.identifier, artist: first(d.creator), year: first(d.year) }));
+  return ((data.response && data.response.docs) || []).map(d => ({
+    id: d.identifier, title: first(d.title) || d.identifier, artist: first(d.creator), year: first(d.year),
+    creators: (Array.isArray(d.creator) ? d.creator : [d.creator]).map(first).filter(Boolean),
+  }));
 }
+
+/** Sucht Künstler und Titel getrennt, damit passende Künstler immer zuerst stehen. */
+export async function search(text, signal) {
+  const words = text.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean).slice(0, 8);
+  if (!words.length) return { artists: [], items: [] };
+  const all = field => '(' + words.map(w => `${field}:"${w}"`).join(' AND ') + ')';
+  const either = '(' + words.map(w => `(title:"${w}" OR creator:"${w}")`).join(' AND ') + ')';
+  const [byArtist, mixed] = await Promise.all([query(all('creator'), 100, signal), query(either, 40, signal)]);
+
+  const wanted = words.map(normalize);
+  const found = new Map();
+  for (const item of byArtist) {
+    for (const name of item.creators) {
+      const key = normalize(name).replace(/^the /, '');
+      if (name.length > 60 || !wanted.every(w => normalize(name).includes(w))) continue;
+      if (!found.has(key)) found.set(key, { name, id: item.id, count: 0, key });
+      found.get(key).count++;
+    }
+  }
+  const phrase = wanted.join(' ').replace(/^the /, '');
+  const rank = a => (a.key === phrase ? 0 : a.key.startsWith(phrase) ? 1 : 2);
+  const artists = [...found.values()].sort((a, b) => rank(a) - rank(b) || b.count - a.count).slice(0, 6);
+  const items = [...new Map([...byArtist.slice(0, 20), ...mixed].map(x => [x.id, x])).values()];
+  return { artists, items };
+}
+
+/** Alle freien Einträge eines Künstlers, die beliebtesten zuerst. */
+export const artistItems = name => query(`creator:"${name.replace(/["\\]/g, ' ')}"`, 100);
 
 /** Titelliste eines Eintrags. Pro Song wird die beste MP3- oder M4A-Fassung gewählt. */
 export async function loadItem(id) {

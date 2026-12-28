@@ -57,7 +57,7 @@ Gesucht wird im Internet Archive (archive.org). Dort gibt es vor allem freie Mus
 ## App später ändern
 
 1. Ersetze die Datei im Repository („Add file“ > „Upload files“).
-2. Erhöhe in `sw.js` die Nummer bei `VERSION`, zum Beispiel von `1.1.0` auf `1.1.1`.
+2. Erhöhe in `sw.js` die Nummer bei `VERSION`, zum Beispiel von `1.2.0` auf `1.2.1`.
 3. Beim nächsten Öffnen erscheint in der App der Hinweis „Aktualisieren“.
 
 ## Wenn etwas nicht klappt
