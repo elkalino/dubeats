@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Dubeats</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Dubeats spielt deine eigene Musik, auch ohne Internet.">
+  <meta name="theme-color" content="#0b0909">
+  <meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Dubeats">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <div class="statusbar" aria-hidden="true"></div>
+    <main id="view" tabindex="-1"></main>
+
+    <div id="dock">
+      <section id="progress" hidden aria-live="polite">
+        <div class="progress-row">
+          <div class="progress-text"><strong id="progress-title"></strong><span id="progress-file"></span></div>
+          <button class="btn btn-small" data-a="cancelImport">Abbrechen</button>
+        </div>
+        <div class="bar"><i id="progress-bar"></i></div>
+      </section>
+
+      <section id="mini" hidden aria-label="Aktueller Song">
+        <button class="mini-main" data-a="openPlayer" aria-label="Player öffnen">
+          <img id="mini-cover" alt="">
+          <span class="row-text"><span class="t" id="mini-title"></span><span class="s" id="mini-artist"></span></span>
+        </button>
+        <button class="icon-btn" id="mini-play" data-a="toggle"></button>
+        <button class="icon-btn" id="mini-next" data-a="next" aria-label="Nächster Song"></button>
+        <span class="mini-bar" aria-hidden="true"><i id="mini-bar"></i></span>
+      </section>
+
+      <nav id="tabs" aria-label="Bereiche"></nav>
+    </div>
+  </div>
+
+  <section id="player" role="dialog" aria-modal="true" aria-label="Player">
+    <header class="player-head">
+      <button class="icon-btn" id="p-down" data-a="closePlayer" aria-label="Player schließen"></button>
+      <p id="p-label"></p>
+      <button class="icon-btn" id="p-more" data-a="currentMenu" aria-label="Mehr Optionen"></button>
+    </header>
+    <div class="player-cover"><img id="p-cover" alt=""></div>
+    <div class="player-body">
+      <div class="player-title">
+        <div class="row-text"><h2 id="p-title"></h2><p id="p-artist"></p></div>
+        <button class="icon-btn heart" id="p-heart" data-a="favCurrent"></button>
+      </div>
+      <div class="seek">
+        <div id="seek" role="slider" tabindex="0" aria-label="Position im Song" aria-valuemin="0">
+          <div class="track"><i id="seek-fill"></i></div><b id="seek-knob"></b>
+        </div>
+        <div class="seek-times"><span id="p-pos">0:00</span><span id="p-dur">0:00</span></div>
+      </div>
+      <div class="controls">
+        <button class="icon-btn toggle" id="p-shuffle" data-a="shuffle"></button>
+        <button class="icon-btn big" id="p-prev" data-a="prev" aria-label="Vorheriger Song"></button>
+        <button id="p-play" data-a="toggle"></button>
+        <button class="icon-btn big" id="p-next" data-a="next" aria-label="Nächster Song"></button>
+        <button class="icon-btn toggle" id="p-repeat" data-a="repeat"></button>
+      </div>
+      <div class="player-foot">
+        <button class="foot-btn" id="p-sleep" data-a="sleep"></button>
+        <button class="foot-btn" id="p-queue" data-a="queue"></button>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <input type="file" id="pick-music" multiple hidden
+    accept="audio/*,audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/x-wav,.mp3,.m4a,.wav">
+  <input type="file" id="pick-backup" hidden accept="application/json,.json">
+  <audio id="audio" preload="auto"></audio>
+  <noscript>Dubeats braucht JavaScript. Bitte schalte es in den Safari-Einstellungen ein.</noscript>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
