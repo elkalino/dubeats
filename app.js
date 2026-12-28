@@ -3,12 +3,13 @@ import * as db from './db.js';
 import * as lib from './library.js';
 import { coverOf, largeCoverUrl } from './covers.js';
 import { Player } from './player.js';
+import * as online from './online.js';
 import {
   $, esc, icon, logo, time, longTime, bytes, plural, songCount, openSheet, openMenu, dialog, toast,
   makeSortable, makeSlider, dragToClose, refreshLayers, closeTopSheet,
 } from './ui.js';
 
-const APP_VERSION = '1.0.4';
+const APP_VERSION = '1.1.0';
 const view = $('#view');
 const isStandalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -24,7 +25,7 @@ const TABS = [
   { id: 'suche', label: 'Suche', icon: 'search' },
   { id: 'bibliothek', label: 'Bibliothek', icon: 'library' },
 ];
-const stacks = { start: [{ name: 'home' }], suche: [{ name: 'search', q: '' }], bibliothek: [{ name: 'library' }] };
+const stacks = { start: [{ name: 'home' }], suche: [{ name: 'search', q: '', mode: 'local' }], bibliothek: [{ name: 'library' }] };
 let tab = 'start';
 const prefs = {
   section: 'songs',
@@ -36,9 +37,10 @@ const prefs = {
 const route = () => stacks[tab][stacks[tab].length - 1];
 const savePrefs = () => db.setSetting('prefs', prefs).catch(() => {});
 
-function go(next) { route().scroll = view.scrollTop; stacks[tab].push(next); render('push'); }
+function go(next) { stopPreview(); route().scroll = view.scrollTop; stacks[tab].push(next); render('push'); }
 function back() {
   if (stacks[tab].length < 2) return;
+  stopPreview();
   stacks[tab].pop();
   render('pop');
 }
@@ -47,6 +49,7 @@ function switchTab(id) {
     if (stacks[tab].length > 1) { stacks[tab].length = 1; render('pop'); } else view.scrollTo({ top: 0, behavior: 'smooth' });
     return;
   }
+  stopPreview();
   route().scroll = view.scrollTop;
   tab = id;
   render('fade');
@@ -133,11 +136,37 @@ const views = {
   },
 
   search(r) {
+    const on = r.mode === 'online';
     return `<header class="head"><h1>Suche</h1></header>
-      <div class="search-box">${icon('search')}<input id="q" type="search" value="${esc(r.q)}" placeholder="Titel, Künstler oder Album" aria-label="Suche nach Titel, Künstler oder Album"
+      <div class="segments two" role="tablist"><button role="tab" aria-selected="${!on}" data-a="searchMode" data-id="local">Meine Musik</button>
+        <button role="tab" aria-selected="${on}" data-a="searchMode" data-id="online">Online</button></div>
+      <div class="search-box">${icon('search')}<input id="q" type="search" value="${esc(r.q)}" placeholder="${on ? 'Freie Musik im Internet' : 'Titel, Künstler oder Album'}" aria-label="${on ? 'Online nach Titel oder Künstler suchen' : 'Suche nach Titel, Künstler oder Album'}"
         autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
         <button class="icon-btn" id="q-clear" data-a="clearSearch" aria-label="Eingabe löschen" ${r.q ? '' : 'hidden'}>${icon('close')}</button></div>
-      <div id="results">${searchResults(r.q)}</div>`;
+      <div id="results">${on ? onlineResults(r) : searchResults(r.q)}</div>`;
+  },
+
+  online(r) {
+    if (r.error) return topBar() + `<div class="empty small"><h2>Das hat nicht geklappt</h2><p>${esc(r.error)}</p><button class="btn" data-a="retryItem">Noch einmal versuchen</button></div>`;
+    if (!r.data) return topBar() + '<div class="empty small"><p role="status">Titelliste wird geladen …</p></div>';
+    const d = r.data;
+    const saved = savedSources();
+    const open = d.tracks.filter(t => !saved.has(t.key) && !downloads.has(t.key));
+    const rows = d.tracks.map((t, i) => {
+      const state = saved.has(t.key) ? 'saved' : downloads.has(t.key) ? 'busy' : '';
+      return `<li class="row" data-track="${esc(t.key)}"><button class="row-main" data-a="preview" data-i="${i}" aria-label="In ${esc(t.title)} reinhören"><span class="num preview-icon">${icon(previewKey === t.key ? 'pause' : 'play')}</span>
+        <span class="row-text"><span class="t">${esc(t.title)}</span><span class="s">${esc([t.artist, t.duration ? time(t.duration) : '', t.size ? bytes(t.size) : ''].filter(Boolean).join(', '))}</span></span></button>
+        ${state === 'saved' ? `<span class="icon-btn accent" role="img" aria-label="Schon in deiner Bibliothek">${icon('check')}</span>`
+        : state === 'busy' ? '<span class="icon-btn" role="img" aria-label="Wird gespeichert"><i class="spinner"></i></span>'
+        : `<button class="icon-btn" data-a="saveTrack" data-i="${i}" aria-label="${esc(t.title)} speichern">${icon('download')}</button>`}</li>`;
+    }).join('');
+    return detail({
+      cover: onlineCover(d.id, 'hero'), color: [110, 14, 26], title: d.title, sub: esc(d.artist),
+      meta: [d.year, songCount(d.tracks.length)].filter(Boolean).join(', '),
+      body: (d.tracks.length ? `${open.length > 1 ? `<button class="btn btn-main wide" data-a="saveAll">${icon('download')}Alle speichern</button>` : ''}<ul class="rows">${rows}</ul>`
+        : '<div class="empty small"><p>Dieser Eintrag enthält keine passenden Audiodateien.</p></div>') +
+        `<p class="quiet source-note">Quelle: <a href="${esc(online.pageUrl(d.id))}" target="_blank" rel="noopener">Internet Archive</a>${d.license ? `, <a href="${esc(d.license)}" target="_blank" rel="noopener">Creative-Commons-Lizenz</a>` : ''}</p>`,
+    });
   },
 
   library() {
@@ -293,17 +322,148 @@ function librarySection(sec) {
 }
 
 function searchResults(q) {
-  if (!lib.songs.size) return empty('Noch nichts zu finden', 'Importiere zuerst ein paar Songs.', importButton);
+  if (!lib.songs.size) return empty('Noch nichts zu finden', 'Importiere zuerst ein paar Songs oder such online nach freier Musik.', importButton);
   if (!q.trim()) return `<div class="empty small"><p>${songCount(lib.songs.size)} in deiner Bibliothek. Tippe los, die Treffer erscheinen sofort.</p></div>`;
   const r = lib.search(q);
   if (!r.songs.length && !r.albums.length && !r.artists.length) {
-    return `<div class="empty small"><h2>Keine Treffer</h2><p>Zu „${esc(q.trim())}“ gibt es nichts. Prüfe die Schreibweise oder suche nur nach einem Wort.</p></div>`;
+    return `<div class="empty small"><h2>Keine Treffer</h2><p>Zu „${esc(q.trim())}“ gibt es nichts. Prüfe die Schreibweise oder suche nur nach einem Wort.</p><button class="btn" data-a="searchMode" data-id="online">Online suchen</button></div>`;
   }
   const shown = r.songs.slice(0, 100);
   return (r.artists.length ? `<section><h2>Künstler</h2><ul class="rows">${r.artists.slice(0, 5).map(artistRow).join('')}</ul></section>` : '') +
     (r.albums.length ? `<section><h2>Alben</h2><div class="shelf">${r.albums.slice(0, 20).map(albumCard).join('')}</div></section>` : '') +
     (shown.length ? `<section><h2>Songs</h2>${songList(shown, 'search', 'Suche')}${r.songs.length > 100
       ? `<p class="quiet">Die ersten 100 von ${songCount(r.songs.length)}. Tippe mehr ein, um einzugrenzen.</p>` : ''}</section>` : '');
+}
+
+/* ----- Online-Suche ----- */
+
+const downloads = new Map(); // Schlüssel -> Song, wartend oder gerade im Download
+let previewKey = '';
+const previewAudio = new Audio();
+previewAudio.preload = 'none';
+const savedSources = () => new Set(lib.allSongs().map(s => s.source).filter(Boolean));
+const onlineCover = (id, cls = '') => `<img class="cover ${cls}" src="${esc(online.coverUrl(id))}" alt="" loading="lazy" decoding="async">`;
+
+function onlineResults(r) {
+  if (!r.q.trim()) {
+    return `<div class="empty small"><p>Finde freie Musik und Live-Mitschnitte im Internet Archive, hör rein und speichere sie für unterwegs. Aktuelle Charts gibt es dort kaum.</p>
+      <p>Dein Suchwort wird dafür an archive.org gesendet.</p></div>`;
+  }
+  if (r.error) return `<div class="empty small"><h2>Das hat nicht geklappt</h2><p>${esc(r.error)}</p><button class="btn" data-a="retrySearch">Noch einmal versuchen</button></div>`;
+  if (!r.items) return '<div class="empty small"><p role="status">Suche läuft …</p></div>';
+  if (!r.items.length) return `<div class="empty small"><h2>Keine Treffer</h2><p>Zu „${esc(r.q.trim())}“ gibt es dort keine freie Musik. Versuch es mit einem Künstler oder einer Musikrichtung.</p></div>`;
+  return `<ul class="rows online-list">${r.items.map(x => `<li class="row"><button class="row-main tall" data-a="onlineItem" data-id="${esc(x.id)}">${onlineCover(x.id)}
+    <span class="row-text"><span class="t">${esc(x.title)}</span><span class="s">${esc([x.artist, x.year].filter(Boolean).join(', '))}</span></span>${icon('chevron', 'dim')}</button></li>`).join('')}</ul>`;
+}
+
+let searchTimer = 0;
+let searchAbort = null;
+function onlineSearch(r, delay) {
+  clearTimeout(searchTimer);
+  if (searchAbort) searchAbort.abort();
+  r.items = null;
+  r.error = '';
+  if (!r.q.trim()) return;
+  const abort = searchAbort = new AbortController();
+  const show = () => { if (route() === r && r.mode === 'online') $('#results').innerHTML = onlineResults(r); };
+  searchTimer = setTimeout(async () => {
+    try { r.items = await online.search(r.q, abort.signal); } catch (err) {
+      if (abort.signal.aborted) return;
+      r.error = db.explainError(err);
+    }
+    if (!abort.signal.aborted) show();
+  }, delay);
+}
+
+async function openItem(id) {
+  const r = { name: 'online', id };
+  go(r);
+  await loadItem(r);
+}
+async function loadItem(r) {
+  r.error = '';
+  try { r.data = await online.loadItem(r.id); } catch (err) { r.error = db.explainError(err); }
+  if (route() === r) render();
+}
+
+function stopPreview() {
+  if (!previewKey) return;
+  previewKey = '';
+  previewAudio.pause();
+  previewAudio.removeAttribute('src');
+  previewAudio.load();
+  markPreview();
+}
+function markPreview() {
+  view.querySelectorAll('[data-track]').forEach(el => {
+    const on = el.dataset.track === previewKey;
+    el.classList.toggle('current', on);
+    $('.preview-icon', el).innerHTML = icon(on ? 'pause' : 'play');
+  });
+}
+function preview(track) {
+  if (previewKey === track.key) { stopPreview(); return; }
+  if (player.wantPlay) player.pause();
+  previewKey = track.key;
+  previewAudio.src = track.url;
+  previewAudio.play().catch(err => {
+    if (err.name === 'AbortError' || previewKey !== track.key) return;
+    stopPreview();
+    showError({ userMessage: 'Reinhören klappt gerade nicht. Prüfe deine Verbindung und versuche es noch einmal.' });
+  });
+  markPreview();
+}
+previewAudio.addEventListener('ended', stopPreview);
+
+let downloadAbort = null;
+async function saveTracks(tracks) {
+  if (importing && !downloadAbort) { toast('Es läuft schon ein Import. Warte, bis er fertig ist.'); return; }
+  tracks.forEach(t => downloads.set(t.key, t));
+  const refresh = () => { if (route().name === 'online') render(); };
+  refresh();
+  if (downloadAbort) return; // läuft schon und nimmt die neuen Songs mit
+  importing = true;
+  const abort = downloadAbort = new AbortController();
+  $('#progress').hidden = false;
+  document.body.classList.add('has-progress');
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  let added = 0;
+  const failed = [];
+  try {
+    while (downloads.size && !abort.signal.aborted) {
+      const [key, t] = downloads.entries().next().value;
+      $('#progress-title').textContent = downloads.size > 1 ? `Speichere, noch ${songCount(downloads.size)}` : 'Speichere Song';
+      $('#progress-file').textContent = t.title;
+      $('#progress-bar').style.width = '0%';
+      let full = false;
+      try {
+        const file = await online.download(t, abort.signal, f => { $('#progress-bar').style.width = `${f * 100}%`; });
+        await lib.importOne(file, { ...t, getCover: () => online.loadCover(t.coverUrl, abort.signal) });
+        added++;
+      } catch (err) {
+        if (!abort.signal.aborted) {
+          console.warn('Download fehlgeschlagen:', t.url, err);
+          failed.push(`${t.title}: ${db.explainError(err)}`);
+          full = Boolean(err && err.name === 'QuotaExceededError');
+        }
+      }
+      downloads.delete(key);
+      if (full) downloads.clear();
+      refresh();
+    }
+  } finally {
+    downloads.clear();
+    downloadAbort = null;
+    importing = false;
+    $('#progress').hidden = true;
+    document.body.classList.remove('has-progress');
+    refresh();
+  }
+  if (failed.length > 1) {
+    dialog({ title: `${songCount(failed.length)} nicht gespeichert`, text: `${songCount(added)} gespeichert.`, ok: 'Verstanden', cancel: '',
+      html: `<ul class="fail-list">${failed.slice(0, 30).map(f => `<li>${esc(f)}</li>`).join('')}</ul>` });
+  } else if (failed.length) toast(failed[0], { error: true });
+  else toast(abort.signal.aborted ? `Abgebrochen. ${songCount(added)} gespeichert.` : `${songCount(added)} in deiner Bibliothek gespeichert`);
 }
 
 function render(anim = '') {
@@ -322,6 +482,7 @@ function render(anim = '') {
   }
   if (r.name === 'settings') showStorage();
   if (r.name === 'search') bindSearch(r);
+  if (r.name === 'online' && previewKey) markPreview();
   markPlaying();
 }
 
@@ -329,7 +490,8 @@ function bindSearch(r) {
   const input = $('#q');
   input.addEventListener('input', () => {
     r.q = input.value;
-    $('#results').innerHTML = searchResults(r.q);
+    if (r.mode === 'online') onlineSearch(r, 600);
+    $('#results').innerHTML = r.mode === 'online' ? onlineResults(r) : searchResults(r.q);
     $('#q-clear').hidden = !r.q;
     markPlaying();
   });
@@ -356,7 +518,7 @@ async function showStorage() {
 const player = new Player($('#audio'), {
   getSong: id => lib.songs.get(id),
   loadFile: lib.loadFile,
-  onChange: () => { updatePlayer(); saveSession(); },
+  onChange: () => { if (player.wantPlay) stopPreview(); updatePlayer(); saveSession(); },
   onTime: updateTime,
   onStarted: guard(async song => { song.lastPlayed = Date.now(); await lib.saveSong(song); refreshHome(); }),
   onCounted: guard(async song => { song.playCount++; await lib.saveSong(song); refreshHome(); }),
@@ -771,7 +933,21 @@ const actions = {
       },
     })), '<p class="quiet">Noch einmal auf den gewählten Eintrag tippen kehrt die Reihenfolge um.</p>');
   },
-  clearSearch: () => { route().q = ''; render(); $('#q').focus(); },
+  clearSearch: () => { route().q = ''; onlineSearch(route(), 0); render(); $('#q').focus(); },
+
+  searchMode: d => { const r = route(); r.mode = d.id; if (d.id === 'online') onlineSearch(r, 0); render(); },
+  retrySearch: () => { onlineSearch(route(), 0); render(); },
+  onlineItem: d => openItem(d.id),
+  retryItem: () => { const r = route(); const p = loadItem(r); render(); return p; },
+  preview: d => preview(route().data.tracks[d.i]),
+  saveTrack: d => saveTracks([route().data.tracks[d.i]]),
+  saveAll: async () => {
+    const { data } = route();
+    const saved = savedSources();
+    const open = data.tracks.filter(t => !saved.has(t.key) && !downloads.has(t.key));
+    const size = open.reduce((n, t) => n + t.size, 0);
+    if (await dialog({ title: `${songCount(open.length)} speichern?`, text: `${size ? `Das sind etwa ${bytes(size)}. ` : ''}Nutze am besten WLAN und lass die App dabei geöffnet.`, ok: 'Speichern' })) await saveTracks(open);
+  },
 
   playRow: d => { const l = lists[d.list]; player.playList(l.ids, Number(d.i), { label: l.label }); },
   playAll: d => { const l = lists[d.list]; player.playList(l.ids, 0, { shuffle: false, label: l.label }); },
@@ -809,7 +985,7 @@ const actions = {
   },
 
   import: () => $('#pick-music').click(),
-  cancelImport: () => { cancelImport = true; $('#progress-title').textContent = 'Wird abgebrochen …'; },
+  cancelImport: () => { cancelImport = true; if (downloadAbort) downloadAbort.abort(); $('#progress-title').textContent = 'Wird abgebrochen …'; },
   exportBackup, importBackup: () => $('#pick-backup').click(),
   deleteAll: () => confirmDelete(lib.allSongs(), 'Alle Songs löschen?'),
 };

@@ -116,14 +116,20 @@ function probe(file, type) {
   });
 }
 
-async function importOne(file) {
+/** extra: Angaben aus der Online-Suche, falls die Datei selbst keine enthält. */
+export async function importOne(file, extra = null) {
   if (!file.size) throw { userMessage: 'Die Datei ist leer oder noch nicht aus iCloud geladen.' };
   const type = await detectType(file);
   if (!type) throw { userMessage: 'Kein MP3, M4A oder WAV.' };
   for (const s of songs.values()) {
-    if (s.fileName === file.name && s.size === file.size) return 'duplicate';
+    if ((s.fileName === file.name && s.size === file.size) || (extra && s.source === extra.key)) return 'duplicate';
   }
   const meta = await readMetadata(file, type);
+  if (extra) {
+    if (meta.title === file.name.replace(/\.[^.]+$/, '').trim()) meta.title = extra.title;
+    for (const k of ['artist', 'album', 'track']) if (!meta[k]) meta[k] = extra[k];
+    if (!meta.picture && extra.getCover) meta.picture = await extra.getCover();
+  }
   const duration = (await probe(file, type)) || meta.duration;
   const cover = meta.picture ? await covers.processCover(meta.picture) : null;
   delete meta.picture;
@@ -135,6 +141,7 @@ async function importOne(file) {
     id, ...meta, duration, type, size: file.size, fileName: file.name, coverId: cover ? cover.id : null,
     addedAt: Date.now(), playCount: 0, lastPlayed: 0, fav: 0,
   };
+  if (extra) song.source = extra.key;
   await db.tx(['songs', 'files', 'covers', 'thumbs'], 'readwrite', t => {
     t.objectStore('files').put({ id, data });
     t.objectStore('songs').put(song);

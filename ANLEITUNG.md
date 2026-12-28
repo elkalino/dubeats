@@ -40,6 +40,14 @@ HTTPS ist bei dieser Adresse automatisch dabei.
 
 Wichtig: Importiere erst NACH dem Hinzufügen zum Home-Bildschirm. Safari und die App haben getrennte Speicher.
 
+## Musik online finden
+
+1. Tippe unten auf „Suche“ und oben auf „Online“.
+2. Gib einen Titel oder Künstler ein und tippe auf einen Treffer.
+3. Tippe auf einen Song, um reinzuhören, oder auf den Pfeil, um ihn zu speichern. Danach läuft er auch offline.
+
+Gesucht wird im Internet Archive (archive.org). Dort gibt es vor allem freie Musik und Live-Mitschnitte, kaum aktuelle Charts.
+
 ## Gut zu wissen
 
 - Löschst du das App-Symbol, löscht iOS auch die importierte Musik. Behalte deine Originaldateien.
@@ -49,7 +57,7 @@ Wichtig: Importiere erst NACH dem Hinzufügen zum Home-Bildschirm. Safari und di
 ## App später ändern
 
 1. Ersetze die Datei im Repository („Add file“ > „Upload files“).
-2. Erhöhe in `sw.js` die Nummer bei `VERSION`, zum Beispiel von `1.0.4` auf `1.0.5`.
+2. Erhöhe in `sw.js` die Nummer bei `VERSION`, zum Beispiel von `1.1.0` auf `1.1.1`.
 3. Beim nächsten Öffnen erscheint in der App der Hinweis „Aktualisieren“.
 
 ## Wenn etwas nicht klappt
