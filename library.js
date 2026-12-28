@@ -2,6 +2,7 @@
 import * as db from './db.js';
 import { detectType, readMetadata } from './metadata.js';
 import * as covers from './covers.js';
+import { isZip, readZip, unpack } from './zip.js';
 
 export const songs = new Map();
 export const playlists = new Map();
@@ -122,12 +123,12 @@ export async function importOne(file, extra = null) {
   const type = await detectType(file);
   if (!type) throw { userMessage: 'Kein MP3, M4A oder WAV.' };
   for (const s of songs.values()) {
-    if ((s.fileName === file.name && s.size === file.size) || (extra && s.source === extra.key)) return 'duplicate';
+    if ((s.fileName === file.name && s.size === file.size) || (extra && extra.key && s.source === extra.key)) return 'duplicate';
   }
   const meta = await readMetadata(file, type);
   if (extra) {
-    if (meta.title === file.name.replace(/\.[^.]+$/, '').trim()) meta.title = extra.title;
-    for (const k of ['artist', 'album', 'track']) if (!meta[k]) meta[k] = extra[k];
+    if (meta.title === file.name.replace(/\.[^.]+$/, '').trim()) meta.title = extra.title || meta.title;
+    for (const k of ['artist', 'album', 'track']) if (!meta[k] && extra[k]) meta[k] = extra[k];
     if (!meta.picture && extra.getCover) meta.picture = await extra.getCover();
   }
   const duration = (await probe(file, type)) || meta.duration;
@@ -141,7 +142,7 @@ export async function importOne(file, extra = null) {
     id, ...meta, duration, type, size: file.size, fileName: file.name, coverId: cover ? cover.id : null,
     addedAt: Date.now(), playCount: 0, lastPlayed: 0, fav: 0,
   };
-  if (extra) song.source = extra.key;
+  if (extra && extra.key) song.source = extra.key;
   await db.tx(['songs', 'files', 'covers', 'thumbs'], 'readwrite', t => {
     t.objectStore('files').put({ id, data });
     t.objectStore('songs').put(song);
@@ -159,15 +160,28 @@ export async function importOne(file, extra = null) {
 /** Importiert nacheinander, damit der Arbeitsspeicher des iPhones reicht. */
 export async function importFiles(files, { onProgress, isCancelled }) {
   const result = { added: 0, duplicates: 0, failed: [], cancelled: false, full: false };
-  for (let i = 0; i < files.length; i++) {
-    if (isCancelled()) { result.cancelled = true; break; }
-    onProgress(i, files.length, files[i].name);
+  const jobs = [];
+  for (const file of files) {
+    if (!isZip(file)) { jobs.push({ name: file.name, open: async () => file }); continue; }
     try {
-      if (await importOne(files[i]) === 'added') result.added++;
+      const { songs: entries, cover } = await readZip(file);
+      const getCover = async () => (cover ? new Uint8Array(await (await unpack(cover)).arrayBuffer()) : null);
+      entries.forEach(e => jobs.push({ name: e.name, open: () => unpack(e), extra: { getCover } }));
+    } catch (err) {
+      console.warn('ZIP unlesbar:', file.name, err);
+      result.failed.push({ name: file.name, reason: db.explainError(err) });
+    }
+  }
+  for (let i = 0; i < jobs.length; i++) {
+    const { name, open, extra } = jobs[i];
+    if (isCancelled()) { result.cancelled = true; break; }
+    onProgress(i, jobs.length, name);
+    try {
+      if (await importOne(await open(), extra) === 'added') result.added++;
       else result.duplicates++;
     } catch (err) {
-      console.warn('Import fehlgeschlagen:', files[i].name, err);
-      result.failed.push({ name: files[i].name, reason: db.explainError(err) });
+      console.warn('Import fehlgeschlagen:', name, err);
+      result.failed.push({ name, reason: db.explainError(err) });
       if (err && err.name === 'QuotaExceededError') { result.full = true; break; }
     }
   }

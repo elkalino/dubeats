@@ -48,6 +48,12 @@ Wichtig: Importiere erst NACH dem Hinzufügen zum Home-Bildschirm. Safari und di
 
 Gesucht wird im Internet Archive (archive.org). Dort gibt es vor allem freie Musik und Live-Mitschnitte, kaum aktuelle Charts.
 
+### Bandcamp, SoundCloud und Künstler-Websites
+
+1. Suche unter „Online“ nach dem Künstler und scrolle zu „Auch hier suchen“.
+2. Öffne die Seite und lade den Song dort über den offiziellen Download-Knopf als MP3 herunter.
+3. Tippe in Dubeats auf „Musik importieren“ und wähle die Datei unter „Downloads“ aus. ZIP-Dateien gehen direkt.
+
 ## Gut zu wissen
 
 - Löschst du das App-Symbol, löscht iOS auch die importierte Musik. Behalte deine Originaldateien.
@@ -57,7 +63,7 @@ Gesucht wird im Internet Archive (archive.org). Dort gibt es vor allem freie Mus
 ## App später ändern
 
 1. Ersetze die Datei im Repository („Add file“ > „Upload files“).
-2. Erhöhe in `sw.js` die Nummer bei `VERSION`, zum Beispiel von `1.2.0` auf `1.2.1`.
+2. Erhöhe in `sw.js` die Nummer bei `VERSION`, zum Beispiel von `1.3.0` auf `1.3.1`.
 3. Beim nächsten Öffnen erscheint in der App der Hinweis „Aktualisieren“.
 
 ## Wenn etwas nicht klappt

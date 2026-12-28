@@ -150,6 +150,13 @@ input:focus { border-color: var(--accent); outline: none; }
 .spinner { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--surface-2); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
 
+.elsewhere ul { background: var(--surface); border-radius: 18px; padding: 0 12px 0 18px; }
+.elsewhere li + li { border-top: 1px solid var(--line); }
+.elsewhere a { display: flex; align-items: center; justify-content: space-between; min-height: 64px; color: var(--text); text-decoration: none; font-weight: 600; }
+.elsewhere small { display: block; color: var(--muted); font-weight: 400; font-size: .88rem; }
+.steps { padding-left: 24px; display: grid; gap: 12px; margin: 6px 0 14px; }
+.steps li::marker { color: var(--accent); font-weight: 700; }
+
 /* ----- Detailseiten ----- */
 .detail { position: relative; }
 .detail::before {

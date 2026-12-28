@@ -9,7 +9,7 @@ import {
   makeSortable, makeSlider, dragToClose, refreshLayers, closeTopSheet,
 } from './ui.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const view = $('#view');
 const isStandalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -319,7 +319,7 @@ function librarySection(sec) {
       ${sorted('playlists', [...lib.playlists.values()]).map(p => item(`data-a="playlist" data-id="${p.id}"`, playlistCover(p), p.name, lib.songsOf(p.songIds).length)).join('')}</ul>
       <button class="btn wide" data-a="newPlaylist">${icon('plus')}Neue Playlist</button>`;
   }
-  if (!lib.songs.size) return empty('Deine Bibliothek ist leer', 'Importiere MP3-, M4A- oder WAV-Dateien, auch mehrere auf einmal.', importButton);
+  if (!lib.songs.size) return empty('Deine Bibliothek ist leer', 'Importiere MP3-, M4A-, WAV- oder ZIP-Dateien, auch mehrere auf einmal.', importButton);
   if (sec === 'songs') {
     const songs = sorted('songs', lib.allSongs());
     return playButtons('songs') + songList(songs, 'songs', 'Alle Songs');
@@ -353,7 +353,31 @@ previewAudio.preload = 'none';
 const savedSources = () => new Set(lib.allSongs().map(s => s.source).filter(Boolean));
 const onlineCover = (id, cls = '') => `<img class="cover ${cls}" src="${esc(online.coverUrl(id))}" alt="" loading="lazy" decoding="async">`;
 
+/** Dienste, die das Laden aus fremden Apps nicht erlauben. Dort lädt man selbst und importiert danach. */
+function elsewhere(q) {
+  const s = encodeURIComponent(q.trim());
+  const web = encodeURIComponent(`${q.trim()} Musik offizielle Website`);
+  const link = (url, name, note) => `<li><a href="${url}" target="_blank" rel="noopener"><span>${name}<small>${note}</small></span>${icon('chevron', 'dim')}</a></li>`;
+  return `<section class="elsewhere"><h2>Auch hier suchen</h2><ul>
+    ${link(`https://bandcamp.com/search?q=${s}`, 'Bandcamp', 'Manche Alben gibt es kostenlos')}
+    ${link(`https://soundcloud.com/search/sounds?q=${s}`, 'SoundCloud', 'Nur Songs mit Download-Knopf')}
+    ${link(`https://duckduckgo.com/?q=${web}`, 'Website des Künstlers', 'Manchmal mit Gratis-Songs')}</ul>
+    <button class="btn wide" data-a="howTo">So kommen die Songs in Dubeats</button></section>`;
+}
+function howTo() {
+  openSheet({ title: 'So kommen die Songs in Dubeats', html: `<ol class="steps">
+    <li>Such den Song auf der Seite und tippe auf den offiziellen Download-Knopf. Wähle als Format MP3.</li>
+    <li>Bei Bandcamp: Steht dort „Name your price“, kannst du oft 0 eingeben. Du lädst dann meist eine ZIP-Datei.</li>
+    <li>Bei SoundCloud musst du angemeldet sein. Fehlt der Knopf, tippe in Safari auf das Seitenmenü und auf „Desktop-Website anfordern“. Ist er dann immer noch nicht da, hat der Künstler den Download nicht freigegeben.</li>
+    <li>Die Datei landet in der Dateien-App unter „Downloads“.</li>
+    <li>Komm hierher zurück und importiere sie. ZIP-Dateien musst du nicht entpacken.</li></ol>
+    ${importButton.replace('btn-main', 'btn-main wide')}` });
+}
+
 function onlineResults(r) {
+  return onlineBody(r) + (r.q.trim() ? elsewhere(r.q) : '');
+}
+function onlineBody(r) {
   if (!r.q.trim()) {
     return `<div class="empty small"><p>Finde freie Musik und Live-Mitschnitte im Internet Archive, hör rein und speichere sie für unterwegs. Aktuelle Charts gibt es dort kaum.</p>
       <p>Dein Suchwort wird dafür an archive.org gesendet.</p></div>`;
@@ -950,6 +974,7 @@ const actions = {
   clearSearch: () => { route().q = ''; onlineSearch(route(), 0); render(); $('#q').focus(); },
 
   searchMode: d => { const r = route(); r.mode = d.id; if (d.id === 'online') onlineSearch(r, 0); render(); },
+  howTo,
   retrySearch: () => { onlineSearch(route(), 0); render(); },
   onlineItem: d => openOnline({ name: 'online', id: d.id }),
   onlineArtist: d => openOnline({ name: 'onlineArtist', artist: d.id }),
